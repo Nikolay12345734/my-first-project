@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Full Mario Clone</title>
+  <style>
+    body { margin:0; background:black; overflow:hidden; }
+    canvas { display:block; margin:auto; background:#87CEEB; }
+    #touchControls {
+      position:absolute; bottom:10px; left:10px; z-index:100;
+    }
+    #touchControls button {
+      font-size: 24px; width:50px; height:50px; margin:2px;
+    }
+    #resetBtn {
+      position:absolute; top:10px; right:10px; font-size:16px; z-index:100;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="game" width="800" height="400"></canvas>
+
+<div id="touchControls">
+  <button id="leftBtn">◀️</button>
+  <button id="rightBtn">▶️</button>
+  <button id="jumpBtn">⬆️</button>
+</div>
+
+<button id="resetBtn" onclick="localStorage.clear(); location.reload();">Reset Progress</button>
+
+<script src="game.js"></script>
+</body>
+</html>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// =====================
+// ASSETS
+// =====================
+const playerImg = new Image(); playerImg.src = "assets/mario.png";
+const goombaImg = new Image(); goombaImg.src = "assets/goomba.png";
+const koopaImg = new Image(); koopaImg.src = "assets/koopa.png";
+const coinImg = new Image(); coinImg.src = "assets/coin.png";
+const flagImg = new Image(); flagImg.src = "assets/flag.png";
+const mushroomImg = new Image(); mushroomImg.src = "assets/mushroom.png";
+
+const jumpSound = new Audio("assets/jump.wav");
+const stompSound = new Audio("assets/stomp.wav");
+const coinSound = new Audio("assets/coin.wav");
+const bgMusic = new Audio("assets/bg_music.mp3"); 
+bgMusic.loop = true; 
+bgMusic.volume = 0.5;
+
+// =====================
+// GAME STATE
+// =====================
+let score = 0, lives = 3, gameOver = false, currentLevel = 0;
+let keys = {}, cameraX = 0;
+
+// =====================
+// PLAYER
+// =====================
+const player = { x:50, y:300, w:32, h:32, vx:0, vy:0, onGround:false };
+
+// =====================
+// LEVELS
+// =====================
+const levels = [
+  {
+    platforms:[ {x:0,y:360,w:2000,h:40}, {x:300,y:280,w:120,h:20}, {x:600,y:230,w:120,h:20} ],
+    coins:[ {x:320,y:240}, {x:620,y:190} ],
+    enemies:[ {x:500,y:328,vx:-1,type:"goomba"}, {x:800,y:328,vx:-1,type:"koopa"} ],
+    blocks:[ {x:600,y:280,w:32,h:32,type:"breakable"} ],
+    powerUps:[ {x:620,y:260,type:"mushroom"} ],
+    flagX:1800
+  },
+  {
+    platforms:[ {x:0,y:360,w:2500,h:40}, {x:400,y:260,w:150,h:20} ],
+    coins:[ {x:430,y:220} ],
+    enemies:[ {x:600,y:328,vx:-1,type:"goomba"} ],
+    blocks:[ {x:500,y:280,w:32,h:32,type:"breakable"} ],
+    powerUps:[ {x:520,y:260,type:"mushroom"} ],
+    flagX:2200
+  }
+];
+
+let platforms=[], coins=[], enemies=[], blocks=[], powerUps=[], flag={x:0,y:200,w:32,h:160};
+
+// =====================
+// LOAD LEVEL
+// =====================
+function loadLevel(i){
+  const lvl = levels[i];
+  platforms.splice(0,platforms.length,...lvl.platforms);
+  coins.splice(0,coins.length,...lvl.coins.map(c=>({...c,taken:false})));
+  enemies.splice(0,enemies.length,...lvl.enemies.map(e=>({...e,alive:true,shell:false,w:32,h:32})));
+  blocks.splice(0,blocks.length,...lvl.blocks.map(b=>({...b,broken:false})));
+  powerUps.splice(0,powerUps.length,...lvl.powerUps.map(p=>({...p,taken:false,w:32,h:32})));
+  flag.x = lvl.flagX;
+  player.x=50; player.y=300; player.w=32; player.h=32; cameraX=0;
+}
+
+// =====================
+// SAVE & LOAD PROGRESS
+// =====================
+function saveProgress(){
+  localStorage.setItem("marioLevel", currentLevel);
+  localStorage.setItem("marioScore", score);
+  localStorage.setItem("marioLives", lives);
+}
+
+function loadProgress(){
+  const savedLevel = localStorage.getItem("marioLevel");
+  const savedScore = localStorage.getItem("marioScore");
+  const savedLives = localStorage.getItem("marioLives");
+  if(savedLevel!==null){
+    currentLevel=parseInt(savedLevel);
+    score=parseInt(savedScore);
+    lives=parseInt(savedLives);
+  }
+  loadLevel(currentLevel);
+}
+
+loadProgress();
+
+// =====================
+// INPUT
+// =====================
+document.addEventListener("keydown", e=>keys[e.code]=true);
+document.addEventListener("keyup", e=>keys[e.code]=false);
+
+document.getElementById("leftBtn").addEventListener("touchstart",()=>keys["ArrowLeft"]=true);
+document.getElementById("leftBtn").addEventListener("touchend",()=>keys["ArrowLeft"]=false);
+document.getElementById("rightBtn").addEventListener("touchstart",()=>keys["ArrowRight"]=true);
+document.getElementById("rightBtn").addEventListener("touchend",()=>keys["ArrowRight"]=false);
+document.getElementById("jumpBtn").addEventListener("touchstart",()=>keys["Space"]=true);
+document.getElementById("jumpBtn").addEventListener("touchend",()=>keys["Space"]=false);
+
+// =====================
+// COLLISION
+// =====================
+function collide(a,b){
+  return a.x<a.x+b.w && a.x+a.w>b.x && a.y<a.y+b.h && a.y+a.h>b.y;
+}
+
+// =====================
+// UPDATE
+// =====================
+const gravity=0.7;
+function update(){
+  if(gameOver) return;
+
+  player.vx=0;
+  if(keys["ArrowLeft"]) player.vx=-3;
+  if(keys["ArrowRight"]) player.vx=3;
+
+  if(keys["Space"] && player.onGround){player.vy=-12;player.onGround=false;jumpSound.play();}
+
+  player.vy+=gravity;
+  player.x+=player.vx;
+  player.y+=player.vy;
+
+  // platforms
+  player.onGround=false;
+  platforms.forEach(p=>{
+    if(collide(player,p) && player.vy>=0){player.y=p.y-player.h;player.vy=0;player.onGround=true;}
+  });
+
+  // blocks
+  blocks.forEach(b=>{
+    if(!b.broken && collide({x:player.x,y:player.y,w:player.w,h:1},{...b})){
+      if(player.vy<0){b.broken=true;player.vy=0;coins.push({x:b.x,y:b.y-20,taken:false});}
+    }
+  });
+
+  // coins
+  coins.forEach(c=>{
+    if(!c.taken && collide(player,{...c,w:20,h:20})){c.taken=true;score+=10;coinSound.play();}
+  });
+
+  // powerUps
+  powerUps.forEach(p=>{
+    if(!p.taken && collide(player,p)){p.taken=true;player.w=48;player.h=48;player.y-=16;score+=100;}
+  });
+
+  // enemies
+  enemies.forEach(e=>{
+    if(!e.alive) return;
+    e.x+=e.vx;
+    if(collide(player,e)){
+      if(player.vy>0 && !e.shell){e.shell=true;player.vy=-8;score+=50;}
+      else if(e.shell){e.alive=false;}
+      else{lives--;player.x=50;player.y=300;if(lives<=0)gameOver=true;}
+    }
+  });
+
+  // flag
+  if(collide(player,flag)){
+    currentLevel++;
+    if(currentLevel>=levels.length){alert("YOU WIN!");currentLevel=0;score=0;lives=3;}
+    loadLevel(currentLevel);
+  }
+
+  // camera
+  cameraX = player.x - 200; if(cameraX<0) cameraX=0;
+
+  // save progress
+  saveProgress();
+}
+
+// =====================
+// DRAW
+// =====================
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // platforms
+  ctx.fillStyle="#654321"; platforms.forEach(p=>ctx.fillRect(p.x-cameraX,p.y,p.w,p.h));
+
+  // blocks
+  blocks.forEach(b=>{ctx.fillStyle=b.broken?"#000000":"#DAA520"; ctx.fillRect(b.x-cameraX,b.y,b.w,b.h);});
+
+  // coins
+  coins.forEach(c=>{if(!c.taken)ctx.drawImage(coinImg,c.x-cameraX,c.y,20,20);});
+
+  // powerUps
+  powerUps.forEach(p=>{if(!p.taken)ctx.drawImage(mushroomImg,p.x-cameraX,p.y,p.w,p.h);});
+
+  // enemies
+  enemies.forEach(e=>{
+    if(e.alive) ctx.drawImage(e.type=="goomba"?goombaImg:koopaImg,e.x-cameraX,e.y,e.w,e.h);
+  });
+
+  // flag
+  ctx.drawImage(flagImg,flag.x-cameraX,flag.y,flag.w,flag.h);
+
+  // player
+  ctx.drawImage(playerImg,player.x-cameraX,player.y,player.w,player.h);
+
+  // HUD
+  ctx.fillStyle="white"; ctx.font="16px Arial";
+  ctx.fillText("Score: "+score,10,20);
+  ctx.fillText("Lives: "+lives,10,40);
+
+  if(gameOver){ctx.fillStyle="red"; ctx.font="40px Arial"; ctx.fillText("GAME OVER",260,200);}
+}
+
+// =====================
+// LOOP
+// =====================
+function loop(){update();draw();requestAnimationFrame(loop);}
+loop();
+
+// =====================
+// START MUSIC ON FIRST INTERACTION
+// =====================
+document.body.addEventListener("keydown",()=>bgMusic.play(),{once:true});
+document.body.addEventListener("touchstart",()=>bgMusic.play(),{once:true});
